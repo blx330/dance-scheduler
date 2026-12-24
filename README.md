@@ -4,7 +4,9 @@
 
 A rehearsal scheduler my dance team of 30+ people uses to find practice times. It reads everyone's availability and Google Calendar busy time, then generates and ranks the slots where the required dancers can actually make it. An organizer can also type a request in plain English ("3 Hip Hop rehearsals before Oct 20, at least 2 days apart, no Fridays") and review the exact rules it becomes before anything is scheduled.
 
-![Calendar view: week grid with per-dance session blocks, a proposed candidate slot, and a per-member busy-time overlay](docs/screenshots/calendar.png)
+![The planner in action: clicking "Suggest sessions" places three candidate slots on the week grid, and confirming one that is missing a required dancer opens a dialog naming who is missing and why](docs/screenshots/planner.gif)
+
+*One click proposes a slot for every dance that still needs a session. A slot that cannot fit everyone is flagged, and says who is missing and why before you can confirm it.*
 
 **[Try the live demo →](https://ai-scheduler-6pas.onrender.com)** Click "Continue as demo guest". It is seeded with a realistic ten-person team semester, so there is nothing to set up. It runs on a free tier, so the first load can take up to a minute to wake; see [Public demo](#public-demo).
 
@@ -18,6 +20,8 @@ A rehearsal scheduler my dance team of 30+ people uses to find practice times. I
 **Stack:** FastAPI, SQLAlchemy, Alembic, PostgreSQL, React, TypeScript, Vite, Tailwind, TanStack Query, Gemini, Docker, GitHub Actions.
 
 The API is served by FastAPI (`backend/`). The UI is a React SPA (`frontend/`) that talks to the API over `/api/v1`. In production/Docker, the built React assets are bundled into the FastAPI image and served from the same process and port — see [Build & deploy](#run-with-docker-single-command-deploy).
+
+![Calendar view: week grid with per-dance session blocks, a proposed candidate slot, and a per-member busy-time overlay](docs/screenshots/calendar.png)
 
 ## What the project does right now
 
