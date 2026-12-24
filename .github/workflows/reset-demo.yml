@@ -5,24 +5,95 @@ on:
     # Every 4 hours. Bounds how messy the shared public demo (anyone can sign in as
     # the guest organizer) can get between resets -- see
     # backend/app/infrastructure/demo_guard.py and backend/app/api/routers/admin.py.
-    - cron: "0 */4 * * *"
+    # Off the top of the hour, when GitHub's scheduler and every other project's
+    # cron job are busiest.
+    - cron: "17 */4 * * *"
   workflow_dispatch: {}
+
+# A manual run and a scheduled run must not truncate and reseed at the same time.
+concurrency:
+  group: reset-demo
+  cancel-in-progress: false
+
+permissions: {}
 
 jobs:
   reset:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      DEMO_URL: ${{ secrets.DEMO_URL }}
+      ADMIN_RESET_TOKEN: ${{ secrets.ADMIN_RESET_TOKEN }}
     steps:
       - name: Call reset-demo endpoint
+        shell: bash
         run: |
-          if [ -z "${{ secrets.DEMO_URL }}" ] || [ -z "${{ secrets.ADMIN_RESET_TOKEN }}" ]; then
+          if [ -z "$DEMO_URL" ] || [ -z "$ADMIN_RESET_TOKEN" ]; then
             echo "DEMO_URL or ADMIN_RESET_TOKEN repo secret not set -- skipping (no demo deployed yet)."
             exit 0
           fi
-          status=$(curl -s -o /tmp/response.txt -w "%{http_code}" -X POST \
-            "${{ secrets.DEMO_URL }}/api/v1/admin/reset-demo" \
-            -H "X-Admin-Token: ${{ secrets.ADMIN_RESET_TOKEN }}")
-          cat /tmp/response.txt
-          if [ "$status" -ne 200 ]; then
-            echo "Reset failed with status $status"
-            exit 1
-          fi
+
+          # The demo runs on Render's free tier, which is asleep by the time this
+          # job fires (it spins down after 15 idle minutes). Usually Render holds
+          # the request while the service wakes (~1 min), but its edge sometimes
+          # answers a sleeping service with a bare "429 Too Many Requests" in
+          # milliseconds instead -- that 429 is Render's, not the app's (the app's
+          # own limiter exempts this route and answers in JSON), and the request
+          # never reaches the app. So: keep trying for a while, honouring
+          # Retry-After, instead of failing on the first response. Retrying is
+          # safe because the reset is idempotent (CI seeds twice to prove it).
+          url="${DEMO_URL%/}/api/v1/admin/reset-demo"
+          max_wait_seconds=720
+          body=$(mktemp)
+          headers=$(mktemp)
+          attempt=0
+
+          while :; do
+            attempt=$((attempt + 1))
+            : > "$body"
+            : > "$headers"
+            curl_exit=0
+            status=$(curl -sS -o "$body" -D "$headers" -w "%{http_code}" --max-time 150 \
+              -X POST "$url" -H "X-Admin-Token: $ADMIN_RESET_TOKEN") || curl_exit=$?
+
+            if [ "$status" = "200" ]; then
+              cat "$body"
+              echo
+              echo "Reset succeeded on attempt $attempt after ${SECONDS}s."
+              exit 0
+            fi
+
+            echo "Attempt $attempt: HTTP $status (curl exit $curl_exit) at ${SECONDS}s"
+            # Which layer answered (Render's edge vs. the app) and what it asked for.
+            grep -iE '^(retry-after|x-render-routing|cf-mitigated|server|content-type):' "$headers" || true
+            head -c 300 "$body"
+            echo
+
+            case "$status" in
+              # Edge throttle while asleep, gateway errors while waking, an app-side
+              # 5xx (e.g. the database is still waking too), or no HTTP response at
+              # all (timeout / connection error): worth another try.
+              429 | 5?? | 000) ;;
+              # 401 (wrong token), 404 (demo mode off) and the like will not fix
+              # themselves.
+              *)
+                echo "::error::Reset failed with status $status (not retryable)"
+                exit 1
+                ;;
+            esac
+
+            retry_after=$(tr -d '\r' < "$headers" | awk 'tolower($1) == "retry-after:" { value = $2 } END { print value }')
+            case "$retry_after" in
+              "" | *[!0-9]*) delay=$((attempt * 15)) ;;
+              *) delay=$retry_after ;;
+            esac
+            if [ "$delay" -lt 5 ]; then delay=5; fi
+            if [ "$delay" -gt 90 ]; then delay=90; fi
+
+            if [ $((SECONDS + delay)) -ge "$max_wait_seconds" ]; then
+              echo "::error::Reset failed: last status $status after $attempt attempts over ${SECONDS}s"
+              exit 1
+            fi
+            echo "Retrying in ${delay}s..."
+            sleep "$delay"
+          done
