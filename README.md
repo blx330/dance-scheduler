@@ -2,14 +2,22 @@
 
 [![CI](https://github.com/blx330/dance-scheduler/actions/workflows/ci.yml/badge.svg)](https://github.com/blx330/dance-scheduler/actions/workflows/ci.yml)
 
-**[Live demo →](https://ai-scheduler-6pas.onrender.com)** — a real deterministic scheduling engine with real Google Calendar sync, seeded with a student dance team's actual-looking semester (classes, labs, shifts, an exam, a new member with no availability yet) so there's nothing to set up. Click "Continue as demo guest" to sign in as the shared organizer. It's a public shared demo (see [below](#public-demo)) and hosted on a free tier, so the first load can take up to a minute to wake up.
+A rehearsal scheduler my dance team of 30+ people uses to find practice times. It reads everyone's availability and Google Calendar busy time, then generates and ranks the slots where the required dancers can actually make it. An organizer can also type a request in plain English ("3 Hip Hop rehearsals before Oct 20, at least 2 days apart, no Fridays") and review the exact rules it becomes before anything is scheduled.
 
-I built this as a backend-first scheduling project to practice real scheduling logic, not just CRUD.
+![The planner in action: clicking "Suggest sessions" places three candidate slots on the week grid, and confirming one that is missing a required dancer opens a dialog naming who is missing and why](docs/screenshots/planner.gif)
 
-At a high level, it does three things:
-- stores users, events, and manual availability
-- pulls busy time from Google Calendar (when connected)
-- generates and ranks feasible practice slots with deterministic scoring
+*One click proposes a slot for every dance that still needs a session. A slot that cannot fit everyone is flagged, and says who is missing and why before you can confirm it.*
+
+**[Try the live demo →](https://ai-scheduler-6pas.onrender.com)** Click "Continue as demo guest". It is seeded with a realistic ten-person team semester, so there is nothing to set up. It runs on a free tier, so the first load can take up to a minute to wake; see [Public demo](#public-demo).
+
+## Highlights
+
+- **A deterministic planner, not a CRUD app.** Candidate generation, hard constraints (required dancers, organizer day/time rules, session spacing) and weighted ranking live in a framework-independent domain layer (`backend/app/domain/`). Every recommendation, and every fallback that is missing someone, explains itself. See [what the planner does](#what-the-project-does-right-now).
+- **An LLM feature that is measured and fenced in.** Gemini only proposes structure; everything it returns is validated against real data, and nothing is written until the organizer confirms. On a 23-case labelled eval, 23/23 requests were correctly accepted or rejected and 18/23 parsed with every field exact, with the misses written up. See [Evaluating the parser](#evaluating-the-parser).
+- **Real integrations.** Google sign-in, Google Calendar busy-time sync on a background timer, and optional event creation on confirm.
+- **Tested and deployed.** About 290 backend and 70 frontend tests run in CI on every push, plus a job that runs the full Alembic migration chain and the demo seed against real Postgres. Deployed on Render + Neon as a single Docker image, with rate limiting and scheduled resets guarding the public demo.
+
+**Stack:** FastAPI, SQLAlchemy, Alembic, PostgreSQL, React, TypeScript, Vite, Tailwind, TanStack Query, Gemini, Docker, GitHub Actions.
 
 The API is served by FastAPI (`backend/`). The UI is a React SPA (`frontend/`) that talks to the API over `/api/v1`. In production/Docker, the built React assets are bundled into the FastAPI image and served from the same process and port — see [Build & deploy](#run-with-docker-single-command-deploy).
 
@@ -375,4 +383,4 @@ The [live demo](https://ai-scheduler-6pas.onrender.com) is a real deployment (Re
 - plain-English requests can name only rooms that already exist, and there is no rooms API or UI yet — the planner auto-creates a single "Shared Studio", so a request naming "Studio B" is (correctly) rejected until rooms are added to the database
 - plain-English requests edit one existing dance; they can't create a dance, change its duration, or remove dancers (use the Events page)
 - a request is one set of rules for the whole window; per-session exceptions ("Friday is fine for the first one") are rejected as unsupported rather than approximated
-- live parse accuracy is not yet measured (see [Evaluating the parser](#evaluating-the-parser))
+- the parser eval is small (23 cases on a synthetic roster) and exact-match accuracy is 78%: with no stated start date the model tends to fill in today instead of leaving it empty, which the review step shows before anything is written (see [Evaluating the parser](#evaluating-the-parser))
