@@ -6,6 +6,7 @@ import {
   assignLanes,
   clampDurationToDay,
   gridPlacement,
+  groupResultIds,
   initialScrollMinute,
   planningHorizonStart,
 } from "./calendarGrid";
@@ -62,18 +63,65 @@ describe("addMinutesToDateTime", () => {
 describe("planningHorizonStart", () => {
   afterEach(() => vi.useRealTimers());
 
-  it("clamps a week that already started to now", () => {
-    const now = new Date("2026-09-24T15:00:00Z");
+  // Built from local-time parts, like CalendarPage's startOfWeek/endOfWeek, so the
+  // assertions hold in any timezone (including half-hour offsets).
+  const weekStart = new Date(2026, 8, 21, 0, 0, 0, 0);
+  const weekEnd = new Date(2026, 8, 27, 23, 59, 59, 999);
+
+  it("clamps a week that already started to the next whole hour", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 8, 24, 15, 17, 42, 500));
+    expect(planningHorizonStart(weekStart, weekEnd).getTime()).toBe(new Date(2026, 8, 24, 16, 0, 0, 0).getTime());
+  });
+
+  it("does not skip an hour when now is already on the hour", () => {
+    const now = new Date(2026, 8, 24, 15, 0, 0, 0);
     vi.useFakeTimers();
     vi.setSystemTime(now);
-    expect(planningHorizonStart(new Date("2026-09-21T00:00:00Z")).getTime()).toBe(now.getTime());
+    expect(planningHorizonStart(weekStart, weekEnd).getTime()).toBe(now.getTime());
+  });
+
+  it("never returns a start in the past", () => {
+    const now = new Date(2026, 8, 24, 15, 59, 59, 999);
+    vi.useFakeTimers();
+    vi.setSystemTime(now);
+    expect(planningHorizonStart(weekStart, weekEnd).getTime()).toBeGreaterThanOrEqual(now.getTime());
+  });
+
+  it("falls back to now in the last hour of the week, so the horizon is never empty", () => {
+    const now = new Date(2026, 8, 27, 23, 30, 0, 0);
+    vi.useFakeTimers();
+    vi.setSystemTime(now);
+    const start = planningHorizonStart(weekStart, weekEnd);
+    expect(start.getTime()).toBe(now.getTime());
+    expect(start.getTime()).toBeLessThan(weekEnd.getTime());
   });
 
   it("keeps a future week start as-is", () => {
     vi.useFakeTimers();
-    vi.setSystemTime(new Date("2026-09-24T15:00:00Z"));
-    const nextWeek = new Date("2026-09-28T00:00:00Z");
-    expect(planningHorizonStart(nextWeek)).toBe(nextWeek);
+    vi.setSystemTime(new Date(2026, 8, 24, 15, 0, 0, 0));
+    const nextWeek = new Date(2026, 8, 28, 0, 0, 0, 0);
+    expect(planningHorizonStart(nextWeek, new Date(2026, 9, 4, 23, 59, 59, 999))).toBe(nextWeek);
+  });
+});
+
+describe("groupResultIds", () => {
+  const groups = [
+    { recommendations: [{ id: "a1" }, { id: "a2" }, { id: "a3" }] },
+    { recommendations: [{ id: "b1" }, { id: null }, { id: "b2" }] },
+  ];
+
+  it("returns every alternative in the confirmed result's group", () => {
+    expect(groupResultIds(groups, "a2")).toEqual(["a1", "a2", "a3"]);
+  });
+
+  it("leaves other groups alone and skips results without an id", () => {
+    expect(groupResultIds(groups, "b1")).toEqual(["b1", "b2"]);
+  });
+
+  it("falls back to just the result when its group is not in the run", () => {
+    expect(groupResultIds(groups, "zz")).toEqual(["zz"]);
+    expect(groupResultIds([], "a1")).toEqual(["a1"]);
   });
 });
 

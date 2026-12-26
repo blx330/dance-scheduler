@@ -32,6 +32,7 @@ import {
   PX_PER_MIN,
   addMinutesToDateTime,
   gridPlacement,
+  groupResultIds,
   initialScrollMinute,
   planningHorizonStart,
 } from "@/lib/calendarGrid";
@@ -220,8 +221,14 @@ export function CalendarPage() {
       {
         // useConfirmPlanningRun awaits the overview refetch before onSuccess fires, so
         // by the time the suggestion is dismissed the confirmed block is already there
-        // and the preview can be dropped without the block snapping back.
-        onSuccess: () => setDismissedResultIds((prev) => new Set(prev).add(resultId)),
+        // and the preview can be dropped without the block snapping back. The whole
+        // group goes, not just this result: the group's other entries are alternatives
+        // for the session that was just booked. (Dismissing with the X button still
+        // falls through to the next-ranked alternative.)
+        onSuccess: () => {
+          const settled = groupResultIds(activeRun?.id === runId ? activeRun.results : [], resultId);
+          setDismissedResultIds((prev) => new Set([...prev, ...settled]));
+        },
         onSettled: () => setDragPreview(null),
       },
     );
@@ -353,7 +360,7 @@ export function CalendarPage() {
     try {
       const run = await createRun.mutateAsync({
         event_ids: targets.map((e) => e.id),
-        horizon_start: planningHorizonStart(weekStart).toISOString(),
+        horizon_start: planningHorizonStart(weekStart, weekEnd).toISOString(),
         horizon_end: weekEnd.toISOString(),
         slot_step_minutes: 60,
       });
@@ -391,7 +398,7 @@ export function CalendarPage() {
     try {
       const run = await createRun.mutateAsync({
         event_ids: [target.id],
-        horizon_start: planningHorizonStart(weekStart).toISOString(),
+        horizon_start: planningHorizonStart(weekStart, weekEnd).toISOString(),
         horizon_end: weekEnd.toISOString(),
         slot_step_minutes: 60,
       });

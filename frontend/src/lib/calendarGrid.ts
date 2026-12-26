@@ -26,10 +26,35 @@ export function addMinutesToDateTime(dateStr: string, minutesOfDay: number): { d
  * Never ask the planner for slots that have already passed. The viewed week starts on
  * Monday, so from Friday onward an unclamped horizon happily proposed (and let you
  * confirm) sessions earlier in the same week.
+ *
+ * The planner steps candidate slots from the horizon start, so a start of "now"
+ * proposed rehearsals at 8:17 PM. Round up to the next whole hour on the viewer's
+ * clock (the clock the grid is drawn in), matching what the plain-English path does
+ * on the server. In the last hour of the week that would overshoot weekEnd and leave
+ * an empty, invalid horizon, so fall back to the unrounded instant there.
  */
-export function planningHorizonStart(weekStart: Date): Date {
+export function planningHorizonStart(weekStart: Date, weekEnd: Date): Date {
   const now = new Date();
-  return weekStart.getTime() < now.getTime() ? now : weekStart;
+  if (weekStart.getTime() >= now.getTime()) return weekStart;
+  const rounded = new Date(now);
+  rounded.setMinutes(0, 0, 0);
+  if (rounded.getTime() < now.getTime()) rounded.setHours(rounded.getHours() + 1);
+  return rounded.getTime() < weekEnd.getTime() ? rounded : now;
+}
+
+/**
+ * Every recommendation id in the group that `resultId` belongs to. A group is the
+ * ranked alternatives for one session, so once one of them is confirmed the rest are
+ * moot: leaving them up showed a second suggestion for a session that was already
+ * booked, often on top of the block just confirmed.
+ */
+export function groupResultIds(
+  groups: ReadonlyArray<{ recommendations: ReadonlyArray<{ id?: string | null }> }>,
+  resultId: string,
+): string[] {
+  const group = groups.find((g) => g.recommendations.some((rec) => rec.id === resultId));
+  if (!group) return [resultId];
+  return group.recommendations.flatMap((rec) => (rec.id ? [rec.id] : []));
 }
 
 export function fmtHourLabel(mins: number): string {
